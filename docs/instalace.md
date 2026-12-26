@@ -8,16 +8,6 @@ Instaluje se jen jednou. Další verze se už jen stahují, viz [aktualizace.md]
 - 4 jádra, 16 GB paměti a disk alespoň dvakrát větší než očekávaný objem souborů a databáze.
 - Přístup na internet. Podle zvolené adresy buď doména a otevřené porty 80 a 443, nebo Cloudflare Tunnel, nebo jen místní síť.
 
-## Klíč k balíčku na GitHubu
-
-Hotový server je na GitHubu jako soukromý balíček, i když je repozitář veřejný. Díky tomu se nic nezmění, až se repozitář zavře.
-
-1. Na GitHubu otevři Settings → Developer settings → Personal access tokens → Tokens (classic).
-2. Vytvoř klíč jen s oprávněním **read:packages**. Jiná oprávnění nepřidávej.
-3. Instalátor se na něj zeptá. Později ho vyměníš příkazem `sudo orca-note token`.
-
-Balíček je možné v nastavení na GitHubu i zveřejnit, potom klíč není potřeba. GitHub ale veřejný balíček nedovolí vrátit na soukromý.
-
 ## Instalace
 
 ```
@@ -36,6 +26,14 @@ Instalátor doplní Docker, zeptá se na adresu, vytvoří klíče a spustí ser
 ## Záchranný list
 
 Instalátor uloží `/root/orca-note-zachranny-list.txt`. **Ulož ho mimo server** a z disku ho smaž. Bez šifrovacího klíče záloh se zálohy na Synology nedají otevřít.
+
+## Klíč ke stahování
+
+Dokud je balíček na GitHubu veřejný, není potřeba. Pro soukromý balíček:
+
+1. Na GitHubu otevři Settings → Developer settings → Personal access tokens → Tokens (classic).
+2. Vytvoř klíč jen s oprávněním **read:packages**. Jiná oprávnění nepřidávej.
+3. Na serveru spusť `sudo orca-note token` a vlož ho. Při nové instalaci se na něj zeptá instalátor.
 
 Potom nastav zálohy: [zalohy-synology.md](zalohy-synology.md).
 

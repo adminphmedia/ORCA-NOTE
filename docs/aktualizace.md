@@ -17,9 +17,16 @@ Server se každou půlhodinu podívá, jestli je nová verze. Správce ji nainst
 
 Výpadek trvá obvykle několik sekund, u velké databáze o dobu její kopie déle. Poznámky, soubory, nastavení, klíče ani přihlášení se nemění.
 
-## Po zavření repozitáře
+## Zavření repozitáře
 
-Nic se nemění, pokud server používá klíč s oprávněním `read:packages` ([instalace.md](instalace.md)). Testy a sestavování v soukromém repozitáři čerpají minuty z tarifu GitHubu.
+Balíček s hotovým serverem je veřejný stejně jako repozitář a **zavřením repozitáře se sám nezavře**. GitHub navíc nedovolí změnit veřejný balíček na soukromý. Postup:
+
+1. Repozitář přepni na soukromý.
+2. V balíčku `orca-note` otevři Package settings a smaž ho.
+3. Actions → Kontrola a vydání → Run workflow. Balíček vznikne znovu; v jeho nastavení zkontroluj, že je soukromý.
+4. Na serveru ulož klíč ke stahování: `sudo orca-note token` ([instalace.md](instalace.md)).
+
+Běžící server a data se tím nezmění. Testy a sestavování v soukromém repozitáři čerpají minuty z tarifu GitHubu.
 
 ## Omezení
 

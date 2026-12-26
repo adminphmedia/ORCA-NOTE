@@ -78,7 +78,7 @@ jobs:
       - name: Sestavení obrazovek
         if: vars.UI_REPOSITORY != ''
         env:
-          VITE_API_MODE: http
+          VITE_API_MODE: server
         run: |
           cd ui
           npm ci || npm install
