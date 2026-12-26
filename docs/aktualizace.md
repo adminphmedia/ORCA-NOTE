@@ -4,7 +4,12 @@
 
 Každá změna v hlavní větvi `main` na GitHubu projde automatickými testy. Když uspějí, GitHub sestaví novou verzi a nabídne ji serverům. Když neuspějí, nic se nevydá.
 
-Obrazovky z Lovable se přidají samy, pokud je v repozitáři (Settings → Secrets and variables → Actions → Variables) proměnná `UI_REPOSITORY` s názvem repozitáře, například `vlastnik/orca-note-ui`. Je-li soukromý, přidej ještě secret `UI_TOKEN` s právem jeho obsah číst. Po změně obrazovek spusť v ORCA-NOTE vydání ručně: Actions → Kontrola a vydání → Run workflow.
+Sestavené obrazovky z Lovable jsou ve složce `web`. Aby se nová podoba přibalila sama, nastav v repozitáři (Settings → Secrets and variables → Actions):
+
+- proměnnou (Variables) `UI_REPOSITORY` s názvem repozitáře obrazovek, například `vlastnik/orca-note-ui`,
+- je-li soukromý, ještě secret `UI_TOKEN` s právem jeho obsah číst (Contents: Read-only).
+
+Po změně obrazovek potom spusť v ORCA-NOTE vydání ručně: Actions → Kontrola a vydání → Run workflow. Složka `web` se při takovém vydání nahradí čerstvým sestavením. Ručně ji vytvoří `bun run build:server` v repozitáři obrazovek, výsledek je v jeho složce `dist`.
 
 ## Jak se dostane na server
 

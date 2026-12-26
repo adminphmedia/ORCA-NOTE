@@ -77,12 +77,11 @@ jobs:
         with: { node-version: 24 }
       - name: Sestavení obrazovek
         if: vars.UI_REPOSITORY != ''
-        env:
-          VITE_API_MODE: server
         run: |
           cd ui
-          npm ci || npm install
-          npm run build
+          npm install --global bun@1.4.5
+          bun install --frozen-lockfile
+          bun run build:server
           rm -rf ../web && cp -r dist ../web
           cd .. && rm -rf ui
       - id: v
