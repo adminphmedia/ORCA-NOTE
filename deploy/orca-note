@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# Ovládání serveru ORCA NOTE. Instalátor ho ukládá do /usr/local/bin/orca-note.
+set -Eeuo pipefail
+umask 027
+
+ROOT=${ORCA_ROOT:-/opt/orca-note}
+CONF=$ROOT/config/orca.env
+RELEASE=$ROOT/config/release.env
+OUT=$ROOT/control/out
+KEEP_DUMPS=3
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'Chyba: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "spusť příkaz přes sudo"
+[ -f "$CONF" ] || die "server tu není nainstalovaný ($ROOT)"
+
+setting() { sed -n "s/^$2=//p" "$1" | tail -n1; }
+IMAGE_REPO=$(setting "$RELEASE" IMAGE_REPO)
+CHANNEL=$(setting "$RELEASE" CHANNEL)
+
+dc() {
+  local files=(-f "$ROOT/deploy/compose.yaml")
+  [ -f "$ROOT/compose.override.yaml" ] && files+=(-f "$ROOT/compose.override.yaml")
+  [ "$(setting "$CONF" TLS_MODE)" = tunnel ] && files+=(--profile tunnel)
+  docker compose --project-directory "$ROOT" "${files[@]}" --env-file "$CONF" --env-file "$RELEASE" "$@"
+}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+image_version() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null; }
+from_image() { docker run --rm --network none --entrypoint cat "$1" "$2"; }
+
+# control/out belongs to root and the application only reads it, so it cannot redirect these writes.
+publish() { local tmp; tmp=$(mktemp "$OUT/.tmp.XXXXXX"); cat > "$tmp"; chmod 644 "$tmp"; mv -f "$tmp" "$OUT/$1"; }
+json_string() { python3 -c 'import json,sys; sys.stdout.write(json.dumps(sys.stdin.read().strip()))'; }
+status() { printf '{"status":"%s","message":%s,"at":"%s"}\n' "$1" "$(printf '%s' "$2" | json_string)" "$(now)" | publish status.json; }
+
+set_release() {
+  local tmp; tmp=$(mktemp "$ROOT/config/.release.XXXXXX")
+  printf 'IMAGE_REPO=%s\nCHANNEL=%s\nORCA_IMAGE=%s\n' "$IMAGE_REPO" "$CHANNEL" "$1" > "$tmp"
+  chown 0:10990 "$tmp"; chmod 640 "$tmp"; mv -f "$tmp" "$RELEASE"
+}
+
+unpack_deploy() {
+  local tmp; tmp=$(mktemp -d "$ROOT/.deploy.XXXXXX")
+  local c; c=$(docker create "$1")
+  docker cp -q "$c:/app/deploy/." "$tmp/"
+  docker rm "$c" >/dev/null
+  chmod -R u=rwX,go=rX "$tmp"
+  chown -R 0:0 "$tmp"
+  rm -rf "$ROOT/deploy.old"
+  [ -d "$ROOT/deploy" ] && mv "$ROOT/deploy" "$ROOT/deploy.old"
+  mv "$tmp" "$ROOT/deploy"
+  install_host_files
+}
+
+install_host_files() {
+  install -m 755 "$ROOT/deploy/orca-note" /usr/local/bin/.orca-note.new
+  mv -f /usr/local/bin/.orca-note.new /usr/local/bin/orca-note
+  if [ -d /run/systemd/system ]; then
+    install -m 644 "$ROOT"/deploy/systemd/orca-note-* /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now -q orca-note-update.path orca-note-check.timer
+  fi
+}
+
+# Waits until the API answers and the worker stays up. A crash loop ends the wait early.
+wait_healthy() {
+  local id state restarts i
+  for ((i = 0; i < 450; i++)); do
+    id=$(dc ps -aq api)
+    state=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null || echo gone)
+    restarts=$(docker inspect -f '{{.RestartCount}}' "$id" 2>/dev/null || echo 0)
+    if [ "$state" = healthy ]; then
+      sleep 5
+      id=$(dc ps -aq worker)
+      [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$id" 2>/dev/null)" = "true 0" ] && return 0
+      sleep 10
+      [ "$(docker inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" = true ] && return 0
+      return 1
+    fi
+    [ "$restarts" -ge 3 ] && return 1
+    sleep 2
+  done
+  return 1
+}
+
+# A running process proves little. This reads and writes through the real API with the real data;
+# what it writes is rolled back.
+self_test() { dc exec -T api node dist/cli.js self-test; }
+
+migrations() { dc exec -T db psql -U orca -d orca_note -Atqc "select string_agg(name, ',' order by name) from schema_migrations"; }
+
+cmd_check() {
+  local latest version
+  docker pull -q "$IMAGE_REPO:$CHANNEL" >/dev/null || { say "GitHub teď není dostupný nebo chybí přístupový klíč (sudo orca-note token)."; return 1; }
+  latest="$IMAGE_REPO:$CHANNEL"
+  version=$(image_version "$latest")
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "stažená verze nemá platné číslo"
+  # The version gets its own name, so the button installs exactly what the administrator saw.
+  docker tag "$latest" "orca-note:$version"
+  printf '{"version":"%s","notes":%s,"checked_at":"%s"}\n' "$version" "$(from_image "$latest" /app/deploy/NOVINKY.txt 2>/dev/null | json_string)" "$(now)" | publish latest.json
+  say "Dostupná verze: $version, nainstalovaná: $(image_version "$(setting "$RELEASE" ORCA_IMAGE)")"
+}
+
+roll_back() {
+  local old=$1 dump=$2 before=$3 reason=$4
+  trap - ERR
+  say "Nová verze se nerozběhla, vracím předchozí."
+  dc logs --no-color --tail 200 api worker > "$ROOT/updates/posledni-chyba.log" 2>&1 || true
+  dc stop api worker || true
+  if [ -d "$ROOT/deploy.old" ]; then rm -rf "$ROOT/deploy"; mv "$ROOT/deploy.old" "$ROOT/deploy"; install_host_files || true; fi
+  set_release "$old"
+  dc up -d --wait db || true
+  if [ -n "$dump" ] && [ "$(migrations || echo '?')" != "$before" ]; then
+    # Restored beside the changed database first; the names are swapped only after a complete restore.
+    dc exec -T db psql -U orca -d postgres -v ON_ERROR_STOP=1 -qc 'drop database if exists orca_note_restore with (force)' -c 'create database orca_note_restore' \
+      && dc exec -T db pg_restore -U orca -d orca_note_restore --exit-on-error < "$dump" \
+      && dc exec -T db psql -U orca -d postgres -v ON_ERROR_STOP=1 -qc 'drop database if exists orca_note_failed with (force)' -c 'alter database orca_note rename to orca_note_failed' -c 'alter database orca_note_restore rename to orca_note' \
+      || { status failed "Aktualizace selhala a databázi se nepodařilo vrátit. Záloha je v $dump."; die "databázi se nepodařilo vrátit, záloha je v $dump"; }
+  fi
+  dc up -d --remove-orphans || true
+  rm -f "$OUT/maintenance"
+  if wait_healthy; then status rolled_back "$reason Server běží v předchozí verzi a data jsou beze změny."; say "Předchozí verze zase běží."
+  else status failed "$reason Nerozběhla se ani předchozí verze, podívej se do sudo orca-note logs."; fi
+}
+
+cmd_update() {
+  exec 9>"$ROOT/.lock"
+  flock -n 9 || die "aktualizace už probíhá"
+  local target=${1:-} old new version dump before
+  if [ -z "$target" ]; then cmd_check; target=$(image_version "$IMAGE_REPO:$CHANNEL"); fi
+  [[ $target =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "neplatné číslo verze"
+  new="orca-note:$target"
+  old=$(setting "$RELEASE" ORCA_IMAGE)
+  version=$(image_version "$new") || die "verze $target není stažená, spusť sudo orca-note check"
+  if [ "$new" = "$old" ]; then say "Verze $target už běží."; status succeeded "Verze $target už běží."; return 0; fi
+  status running "Instaluji verzi $version."
+  say "Instaluji verzi $version (teď běží $(image_version "$old"))."
+
+  # Nothing may be written between the copy of the database and a possible return to it.
+  dump="$ROOT/updates/$(date +%Y%m%d-%H%M%S)-pred-$version.dump"
+  before=$(migrations) || { status failed "Databáze neodpovídá, nic se nezměnilo."; die "databáze neodpovídá"; }
+  trap 'status failed "Aktualizace selhala před změnou verze, server běží dál."; dc start api worker || true' ERR
+  local need free
+  need=$(dc exec -T db psql -U orca -d orca_note -Atqc 'select pg_database_size(current_database()) / 1024')
+  free=$(df --output=avail -k "$ROOT" | tail -n1)
+  if [ "$free" -lt $((need + 2000000)) ]; then status failed "Na disku je málo místa pro zálohu před aktualizací."; trap - ERR; die "na disku je málo místa"; fi
+  dc stop api worker
+  dc exec -T db pg_dump -U orca -d orca_note -Fc -Z zstd:3 > "$dump.part"
+  dc exec -T db pg_restore --list < "$dump.part" >/dev/null
+  mv "$dump.part" "$dump"
+
+  trap 'roll_back "$old" "$dump" "$before" "Verzi $version se nepodařilo nainstalovat."' ERR
+  # Until the new version passes its test, people get "updating" instead of writing data that a return would lose.
+  date -u > "$OUT/maintenance"; chmod 644 "$OUT/maintenance"
+  unpack_deploy "$new"
+  set_release "$new"
+  dc up -d --remove-orphans
+  if wait_healthy && self_test; then
+    trap - ERR
+    rm -f "$OUT/maintenance"
+    dc exec -T db psql -U orca -d postgres -qc 'drop database if exists orca_note_failed with (force)' 2>/dev/null || true
+    status succeeded "Verze $version je nainstalovaná."
+    say "Hotovo, běží verze $version."
+    find "$ROOT/updates" -name '*.dump' | sort -r | tail -n +$((KEEP_DUMPS + 1)) | xargs -r rm -f
+    docker images orca-note --format '{{.Repository}}:{{.Tag}}' | grep -vxF -e "$new" -e "$old" | xargs -r docker rmi >/dev/null 2>&1 || true
+    docker image prune -f >/dev/null || true
+  else
+    roll_back "$old" "$dump" "$before" "Verze $version se nerozběhla."
+    return 1
+  fi
+}
+
+# Started by systemd when the administrator presses the button. Only the version already
+# announced in latest.json can be installed, whatever the request says.
+cmd_run_request() {
+  rm -f "$ROOT/control/in/request.json"
+  local v; v=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$OUT/latest.json") || die "není co instalovat"
+  cmd_update "$v"
+}
+
+cmd_token() {
+  local token
+  read -rsp "Klíč z GitHubu (classic token s oprávněním read:packages): " token; echo
+  printf '%s' "$token" | docker login "${IMAGE_REPO%%/*}" -u orca-note --password-stdin
+}
+
+ask() { local v; read -rp "$1" v; printf '%s' "${v:-${2:-}}"; }
+
+cmd_restore() {
+  local kind url user='' pass='' key until version work="$ROOT/restore" stamp
+  say "Obnova databáze, souborů a nastavení ze zálohy na Synology."
+  kind=$(ask "Druh cíle, rest / sftp / folder [rest]: " rest)
+  case $kind in
+    rest) url=$(ask "Adresa (např. http://10.0.0.5:8000/orca-note/): "); url="rest:${url%/}/"; user=$(ask "Jméno: "); read -rsp "Heslo: " pass; echo ;;
+    sftp) url=$(ask "Adresa (např. uzivatel@10.0.0.5:/orca-note): "); url="sftp:$url" ;;
+    folder) url=$(ask "Složka pod /backup-targets/ : ") ;;
+    *) die "neznámý druh cíle" ;;
+  esac
+  read -rsp "Šifrovací klíč záloh (BACKUP_PASSWORD ze záchranného listu): " key; echo
+  until=$(ask "Obnovit stav k času, např. 2026-12-24T18:00 (prázdné = nejnovější): ")
+  rm -rf "$work"; install -d -m 700 -o 999 -g 999 "$work"
+  local env; env=$(mktemp); chmod 600 "$env"
+  printf '%s\n' "RESTORE_KIND=$kind" "RESTORE_REPOSITORY=$url" "RESTORE_USERNAME=$user" "RESTORE_PASSWORD=$pass" "BACKUP_PASSWORD=$key" "RESTORE_UNTIL=$until" "TZ=$(cat /etc/timezone 2>/dev/null || echo Europe/Prague)" > "$env"
+  # shellcheck disable=SC2046
+  docker run --rm -it --network host --env-file "$CONF" --env-file "$env" -v "$work:/restore" -v "$ROOT/backup-targets:/backup-targets:ro" "$(setting "$RELEASE" ORCA_IMAGE)" node dist/cli.js restore \
+    || { rm -f "$env"; die "obnova se nedokončila, běžící server zůstal beze změny"; }
+  rm -f "$env"
+  say ""
+  cat "$work/souhrn.txt"
+  [ "$(ask "Nahradit data serveru touto obnovou? Současná data zůstanou stranou. Napiš ano: ")" = ano ] || die "nic se nezměnilo, obnova zůstala v $work"
+  stamp=$(date +%Y%m%d-%H%M%S)
+  dc down
+  install -d -m 750 "$ROOT/pred-obnovou-$stamp"
+  mv "$ROOT/db" "$ROOT/files" "$ROOT/backup" "$CONF" "$ROOT/pred-obnovou-$stamp/"
+  mv "$work/db" "$ROOT/db"
+  install -d -m 700 -o 999 -g 999 "$ROOT/files" "$ROOT/backup" "$ROOT/backup/wal"
+  mv "$work/blobs" "$ROOT/files/blobs"
+  chown -R 999:999 "$ROOT/db" "$ROOT/files"
+  # Keys come from the backup, the address and network settings stay as installed on this machine.
+  python3 - "$work/config/orca.env" "$ROOT/pred-obnovou-$stamp/orca.env" > "$CONF" <<'PY'
+import sys
+read = lambda p: dict(l.rstrip("\n").split("=", 1) for l in open(p) if "=" in l and not l.startswith("#"))
+old, here = read(sys.argv[1]), read(sys.argv[2])
+old.update({k: here[k] for k in ("PUBLIC_URL", "SITE_ADDRESS", "SITE_HOST", "TLS_MODE", "HTTP_BIND", "TUNNEL_TOKEN", "PG_SHARED_BUFFERS", "PG_CACHE") if k in here})
+print("\n".join(f"{k}={v}" for k, v in old.items()))
+PY
+  chown 0:10990 "$CONF"; chmod 640 "$CONF"
+  rm -rf "$work"
+  dc up -d
+  if wait_healthy; then say "Hotovo, server běží s obnovenými daty. Původní data jsou v $ROOT/pred-obnovou-$stamp."; else die "server se s obnovenými daty nerozběhl, podívej se do sudo orca-note logs"; fi
+}
+
+case ${1:-} in
+  up)
+    rm -f "$OUT/maintenance"
+    dc up -d --remove-orphans
+    wait_healthy || die "server se nerozběhl, podívej se do sudo orca-note logs"
+    [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$(dc ps -aq caddy)")" = "true 0" ] || die "webová brána se nerozběhla, podívej se do sudo orca-note logs caddy"
+    say "Server běží." ;;
+  stop) dc stop ;;
+  status) dc ps; say "Verze: $(image_version "$(setting "$RELEASE" ORCA_IMAGE)")"; df -h "$ROOT" | tail -n1 ;;
+  logs) shift; dc logs --tail 200 "$@" ;;
+  check) cmd_check ;;
+  update) cmd_update "${2:-}" ;;
+  run-request) cmd_run_request ;;
+  token) cmd_token ;;
+  reset-login) [ -n "${2:-}" ] || die "chybí e-mail uživatele"; dc exec -T api node dist/cli.js reset-login "$2" ;;
+  restore) cmd_restore ;;
+  unpack) unpack_deploy "$(setting "$RELEASE" ORCA_IMAGE)" ;;
+  compose) shift; dc "$@" ;;
+  *) cat <<'H'
+Použití: sudo orca-note <příkaz>
+  status        co běží a v jaké verzi
+  update        stáhne z GitHubu novou verzi a nainstaluje ji (s návratem při chybě)
+  check         jen zjistí, jestli je nová verze
+  logs [api]    výpis událostí
+  up | stop     spustí nebo zastaví server
+  restore       obnoví vše ze zálohy na Synology
+  reset-login e-mail   vydá odkaz na nové heslo a zruší druhý faktor
+  token         uloží klíč pro stahování ze soukromého GitHubu
+H
+  ;;
+esac

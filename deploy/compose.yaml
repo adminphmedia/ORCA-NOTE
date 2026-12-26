@@ -1,0 +1,113 @@
+# Tento soubor se při aktualizaci nahrazuje. Vlastní nastavení patří do config/orca.env,
+# vlastní úpravy služeb do compose.override.yaml (obojí v /opt/orca-note, zůstává beze změny).
+name: orca-note
+
+x-app: &app
+  image: ${ORCA_IMAGE}
+  restart: unless-stopped
+  env_file: ./config/orca.env
+  depends_on:
+    db: { condition: service_healthy }
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging: &log
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: orca
+      POSTGRES_DB: orca_note
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8 --auth-host=scram-sha-256"
+    command:
+      - postgres
+      - -chba_file=/etc/orca-note/pg_hba.conf
+      - -cshared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      - -ceffective_cache_size=${PG_CACHE:-4GB}
+      - -cwork_mem=16MB
+      - -cmaintenance_work_mem=256MB
+      - -crandom_page_cost=1.1
+      - -cwal_compression=zstd
+      - -csummarize_wal=on
+      - -carchive_mode=on
+      - -carchive_timeout=300
+      - -carchive_command=gzip -c %p > /backup/wal/%f.gz.tmp && sync /backup/wal/%f.gz.tmp && mv -f /backup/wal/%f.gz.tmp /backup/wal/%f.gz
+    shm_size: 256m
+    stop_grace_period: 2m
+    volumes:
+      - ./db:/var/lib/postgresql
+      - ./backup:/backup
+      - ./deploy/pg_hba.conf:/etc/orca-note/pg_hba.conf:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -q -h 127.0.0.1 -U orca -d orca_note"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    networks: [internal]
+    logging: *log
+
+  api:
+    <<: *app
+    volumes:
+      - ./files:/data
+      - ./control/in:/control/in
+      - ./control/out:/control/out:ro
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15m
+      start_interval: 2s
+      retries: 6
+    networks: [internal, outside]
+
+  worker:
+    <<: *app
+    command: [node, dist/worker.js]
+    group_add: ["10990"]
+    stop_grace_period: 30s
+    volumes:
+      - ./files:/data
+      - ./backup:/backup
+      - ./config:/config:ro
+      # Připojené síťové složky (NFS, SMB) jako další možnost cíle zálohy
+      - type: bind
+        source: ./backup-targets
+        target: /backup-targets
+        bind: { propagation: rslave }
+    networks: [internal, outside]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+      SITE_HOST: ${SITE_HOST}
+    command: [caddy, run, --config, "/etc/caddy/${TLS_MODE:-auto}.caddy", --adapter, caddyfile]
+    ports:
+      - "${HTTP_BIND:-0.0.0.0}:80:80"
+      - "${HTTP_BIND:-0.0.0.0}:443:443"
+      - "${HTTP_BIND:-0.0.0.0}:443:443/udp"
+    volumes:
+      - ./deploy/caddy:/etc/caddy:ro
+      - ./certificates:/data
+    networks: [outside]
+    logging: *log
+
+  cloudflared:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    networks: [outside]
+    logging: *log
+
+networks:
+  internal: { internal: true }
+  outside: {}

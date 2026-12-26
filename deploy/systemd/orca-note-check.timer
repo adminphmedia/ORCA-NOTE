@@ -1,0 +1,10 @@
+[Unit]
+Description=ORCA NOTE: pravidelná kontrola nové verze
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=30min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

@@ -6,7 +6,7 @@ import { db, json, pool, sql, transaction, type Row } from '../db.ts';
 import { deliverWebhooks, dispatchWebhooks } from '../integration/webhooks.ts';
 import { audit, journal, purge, reindex } from '../objects.ts';
 import { adopt, blobPath, prepareStorage, tmpDir } from '../storage.ts';
-import { alertStale, baseBackup, checkRepository, pushAll, restoreTest, testTarget } from './backup.ts';
+import { alertStale, baseBackup, checkRepository, pushAll, restoreTest, testTarget, hasBase } from './backup.ts';
 import { importEnex } from './enex.ts';
 import { runExport } from './export.ts';
 import { extract, thumbnail } from './extract.ts';
@@ -135,11 +135,12 @@ export async function cleanBlobs(days = 30): Promise<number> {
 }
 
 async function scheduleBackups(): Promise<void> {
-  if (!(await db.one(sql`select 1 from backup_targets where enabled`))) return;
   const s = (await db.one(sql`select settings, extract(hour from now() at time zone coalesce(settings->>'timezone', 'Europe/Prague'))::int as hour from instance`))!;
   const last = await db.one(sql`select started_at from backup_runs where kind = 'full' and status = 'succeeded' order by started_at desc limit 1`);
   const age = last ? Date.now() - Date.parse(last.started_at) : Infinity;
-  if (age > 26 * 3600_000 || (age > 20 * 3600_000 && s.hour === (s.settings.backup_hour ?? 2))) await baseBackup();
+  // The local copy is made even without any NAS: it also lets old journal files be removed.
+  if (!(await hasBase()) || age > 26 * 3600_000 || (age > 20 * 3600_000 && s.hour === (s.settings.backup_hour ?? 2))) await baseBackup();
+  if (!(await db.one(sql`select 1 from backup_targets where enabled`))) return;
   await pushAll();
   await alertStale();
   for (const [kind, days] of [['check', 7], ['restore_test', 30]] as const) {

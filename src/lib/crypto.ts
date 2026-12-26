@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, generateKeyPairSync, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { config } from '../config.ts';
 
@@ -116,4 +116,12 @@ export function canonicalJson(value: unknown): string {
       .join(',')}}`;
   }
   return JSON.stringify(value ?? null);
+}
+
+/** New SSH key for one NAS. The private half stays encrypted in the database. */
+export function sshKey(): { private_key: string; public_key: string } {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const rawKey = Buffer.from((publicKey.export({ format: 'jwk' }) as { x: string }).x, 'base64url');
+  const part = (b: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(b.length); return Buffer.concat([len, b]); };
+  return { private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) as string, public_key: `ssh-ed25519 ${Buffer.concat([part(Buffer.from('ssh-ed25519')), part(rawKey)]).toString('base64')} orca-note` };
 }

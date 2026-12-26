@@ -1,0 +1,114 @@
+name: Kontrola a vydání
+
+# Každá změna v main projde testy. Když uspějí, vznikne nová verze, kterou si server stáhne jako aktualizaci.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8"
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Popis rozhraní odpovídá kódu
+        run: |
+          APP_KEY=0000000000000000000000000000000000000000 DATABASE_URL=postgres://localhost/none npm run openapi
+          git diff --exit-code docs/openapi.json
+      - name: Skripty
+        run: shellcheck -S warning deploy/orca-note deploy/install.sh
+      - uses: docker/setup-buildx-action@v4
+      - name: Obraz s nástroji pro čtení textu ze skenů
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: orca-note:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Testy
+        run: |
+          docker run --rm --network host --user 0 --entrypoint node -v "$PWD:/w" -w /w \
+            -e TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres \
+            orca-note:test node_modules/vitest/vitest.mjs run
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      # Obrazovky z Lovable: v nastavení repozitáře (Variables) UI_REPOSITORY, například vlastnik/orca-note-ui.
+      - name: Obrazovky z Lovable
+        if: vars.UI_REPOSITORY != ''
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.UI_REPOSITORY }}
+          token: ${{ secrets.UI_TOKEN || github.token }}
+          path: ui
+          persist-credentials: false
+      - if: vars.UI_REPOSITORY != ''
+        uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Sestavení obrazovek
+        if: vars.UI_REPOSITORY != ''
+        run: |
+          cd ui
+          npm ci || npm install
+          npm run build
+          rm -rf ../web && cp -r dist ../web
+          cd .. && rm -rf ui
+      - id: v
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          base=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')")
+          echo "version=$base.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "month=$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "${MESSAGE:-Nová verze}" | grep -vE '^(Co-Authored-By|Claude-Session):' > deploy/NOVINKY.txt
+      # ARM64 (například jiný server) se zapne proměnnou PLATFORMS = linux/amd64,linux/arm64
+      - if: contains(vars.PLATFORMS, 'arm64')
+        uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          platforms: ${{ vars.PLATFORMS || 'linux/amd64' }}
+          provenance: false
+          build-args: |
+            VERSION=${{ steps.v.outputs.version }}
+            SYSTEM_PACKAGES=${{ steps.v.outputs.month }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          tags: |
+            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
+            ${{ steps.v.outputs.image }}:stable
+          cache-from: type=gha

@@ -1,0 +1,8 @@
+[Unit]
+Description=ORCA NOTE: požadavek na aktualizaci ze správy serveru
+
+[Path]
+PathExists=/opt/orca-note/control/in/request.json
+
+[Install]
+WantedBy=multi-user.target

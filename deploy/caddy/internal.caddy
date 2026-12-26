@@ -1,0 +1,9 @@
+# Místní síť, certifikát podepisuje vlastní autorita Caddy.
+{
+	default_sni {$SITE_HOST}
+}
+
+{$SITE_ADDRESS} {
+	tls internal
+	import app.caddy
+}

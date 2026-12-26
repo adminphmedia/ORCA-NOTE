@@ -1,21 +1,12 @@
-import { generateKeyPairSync } from 'node:crypto';
 import { z } from 'zod';
 import type { App } from '../app.ts';
 import { db, json, sql, type Row } from '../db.ts';
 import { invalid, notFound } from '../errors.ts';
 import { enqueue } from '../files.ts';
-import { decrypt, encrypt } from '../lib/crypto.ts';
+import { decrypt, encrypt, sshKey } from '../lib/crypto.ts';
 import { audit } from '../objects.ts';
 import * as S from '../schemas.ts';
 import type { TargetSecrets } from '../worker/backup.ts';
-
-/** New SSH key for one NAS. The private half stays encrypted in the database. */
-export function sshKey(): { private_key: string; public_key: string } {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-  const rawKey = Buffer.from((publicKey.export({ format: 'jwk' }) as { x: string }).x, 'base64url');
-  const part = (b: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(b.length); return Buffer.concat([len, b]); };
-  return { private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) as string, public_key: `ssh-ed25519 ${Buffer.concat([part(Buffer.from('ssh-ed25519')), part(rawKey)]).toString('base64')} orca-note` };
-}
 
 export function backupRoutes(app: App): void {
   const tags = ['backups'];

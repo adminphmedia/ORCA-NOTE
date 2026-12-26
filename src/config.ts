@@ -41,5 +41,6 @@ function load() {
 }
 
 export const config = load();
-export const VERSION = '0.1.0';
+/** Set by the image build, see .github/workflows/release.yml. */
+export const VERSION = process.env.ORCA_VERSION || '0.1.0';
 export const API_VERSION = '1.0';

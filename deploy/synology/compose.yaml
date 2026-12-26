@@ -1,0 +1,28 @@
+# Synology → Container Manager → Projekt → Vytvořit. Návod je v docs/zalohy-synology.md.
+services:
+  rest-server:
+    image: restic/rest-server:latest
+    restart: unless-stopped
+    environment:
+      # Server může zálohy jen přidávat. Kdyby ho někdo napadl, staré zálohy na NAS nesmaže.
+      OPTIONS: "--append-only --private-repos"
+    ports: ["8000:8000"]
+    volumes:
+      - ./data:/data
+
+  # Volitelné: jednou denně smaže staré zálohy podle pravidel. Heslo patří do souboru heslo.txt vedle.
+  cleanup:
+    profiles: [cleanup]
+    image: restic/restic:latest
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        while true; do sleep 86400;
+        restic forget --host orca-note --group-by host --keep-hourly 48 --keep-daily 30 --keep-weekly 12 --keep-monthly 12 --prune; done
+    environment:
+      RESTIC_REPOSITORY: /data/orca-note
+      RESTIC_PASSWORD_FILE: /heslo.txt
+    volumes:
+      - ./data:/data
+      - ./heslo.txt:/heslo.txt:ro

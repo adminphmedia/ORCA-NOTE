@@ -148,11 +148,12 @@ export function adminRoutes(app: App): void {
     status: z.enum(['idle', 'requested', 'running', 'succeeded', 'failed', 'rolled_back']), message: z.string().nullable(), changed_at: z.string().nullable(),
   });
   const updateState = async () => {
-    const [latest, status, request] = await Promise.all([readControl('latest.json'), readControl('status.json'), readControl('request.json')]);
+    const [latest, status, request] = await Promise.all([readControl('out/latest.json'), readControl('out/status.json'), readControl('in/request.json')]);
     const available = typeof latest?.version === 'string' ? latest.version : null;
     return {
       current_version: VERSION, available_version: available, update_available: !!available && newer(available, VERSION), notes: latest?.notes ?? null, checked_at: latest?.checked_at ?? null, updater_ready: !!latest,
-      status: request ? 'requested' : (status?.status ?? 'idle'), message: status?.message ?? null, changed_at: status?.at ?? null,
+      // A server that lost power in the middle of an update must not stay blocked forever.
+      status: request ? 'requested' : status?.status === 'running' && Date.parse(status.at) < Date.now() - 2 * 3600_000 ? 'failed' : (status?.status ?? 'idle'), message: status?.message ?? null, changed_at: status?.at ?? null,
     } as z.infer<typeof Update>;
   };
   app.get('/admin/update', { config: admin, schema: { tags, summary: 'Verze serveru a dostupná aktualizace', response: { 200: Update } } }, updateState);
@@ -161,9 +162,9 @@ export function adminRoutes(app: App): void {
     if (!s.updater_ready) throw invalid('Aktualizace na serveru ještě nejsou nastavené.');
     if (!s.update_available) throw invalid('Server už má nejnovější verzi.');
     if (s.status === 'requested' || s.status === 'running') throw invalid('Aktualizace už probíhá.');
-    const tmp = join(CONTROL_DIR, 'request.tmp');
+    const tmp = join(CONTROL_DIR, 'in/request.tmp');
     await writeFile(tmp, JSON.stringify({ version: s.available_version, at: new Date().toISOString() }));
-    await rename(tmp, join(CONTROL_DIR, 'request.json'));
+    await rename(tmp, join(CONTROL_DIR, 'in/request.json'));
     await audit(db, req.actor, 'server.update_requested', null, { from: VERSION, to: s.available_version });
     reply.code(202);
     return updateState();

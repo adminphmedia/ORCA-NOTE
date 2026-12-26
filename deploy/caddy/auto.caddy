@@ -1,0 +1,4 @@
+# Veřejná doména, certifikát vydá Let's Encrypt.
+{$SITE_ADDRESS} {
+	import app.caddy
+}

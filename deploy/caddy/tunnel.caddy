@@ -1,0 +1,10 @@
+# HTTPS končí v Cloudflare, sem se připojuje jen tunel.
+{
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+{$SITE_ADDRESS} {
+	import app.caddy
+}

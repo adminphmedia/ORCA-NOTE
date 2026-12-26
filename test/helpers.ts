@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
@@ -25,6 +25,8 @@ export async function start(): Promise<Ctx> {
   const dir = await mkdtemp(join(tmpdir(), 'orca-'));
   Object.assign(process.env, { DATABASE_URL: url.href, APP_KEY: 'k'.repeat(40), SETUP_TOKEN: 'setup', PUBLIC_URL: ORIGIN, DATA_DIR: join(dir, 'data'), BACKUP_DIR: join(dir, 'backup'), CONTROL_DIR: join(dir, 'control'), WEBHOOK_PRIVATE_HOSTS: '127.0.0.1', LOG_LEVEL: 'error' });
   const m: Mods = { db: await import('../src/db.ts'), crypto: await import('../src/lib/crypto.ts'), worker: await import('../src/worker/index.ts') };
+  await mkdir(join(dir, 'control/in'), { recursive: true });
+  await mkdir(join(dir, 'control/out'), { recursive: true });
   await m.db.migrate();
   await (await import('../src/storage.ts')).prepareStorage();
   const app = await (await import('../src/app.ts')).buildApp();

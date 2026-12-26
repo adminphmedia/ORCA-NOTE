@@ -1,0 +1,11 @@
+encode zstd gzip
+reverse_proxy api:8080 {
+	health_uri /api/health
+	health_interval 10s
+	lb_try_duration 20s
+}
+handle_errors {
+	header Content-Type "text/html; charset=utf-8"
+	header Retry-After 10
+	respond `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="10"><title>ORCA NOTE</title><body style="font-family:system-ui;max-width:32rem;margin:20vh auto;padding:0 1rem"><h1>Server se spouští</h1><p>Možná se právě instaluje nová verze. Stránka se sama načte znovu.</p>` 503
+}

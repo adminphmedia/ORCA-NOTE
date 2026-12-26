@@ -54,11 +54,15 @@ class ResticError extends Error {
 async function restic(t: Target, args: string[], timeoutMs = 12 * 3600_000): Promise<string> {
   const s = await resticSetup(t);
   try {
+    await mkdir(join(config.dataDir, 'tmp'), { recursive: true });
     const { stdout } = await exec('nice', ['-n', '10', 'restic', ...s.args, ...args], { env: s.env, timeout: timeoutMs, maxBuffer: 1024 * 1024 * 1024 });
     return stdout;
   } catch (err) {
     const e = err as { code?: number; stderr?: string; message: string };
-    const text = (e.stderr || e.message).replace(/:\/\/[^@/\s]+@/g, '://***@').trim().split('\n').slice(-3).join(' ').slice(0, 600);
+    // With --json restic ends with one JSON line, otherwise with plain text.
+    const lines = (e.stderr || e.message).replace(/:\/\/[^@/\s]+@/g, '://***@').trim().split('\n');
+    const last = /^\{.*"message":/.test(lines.at(-1)!) ? String((JSON.parse(lines.at(-1)!) as Row).message) : lines.slice(-3).join(' ');
+    const text = last.replace(/\n[\s\S]*/, '').slice(0, 600);
     throw new ResticError(text, typeof e.code === 'number' ? e.code : -1);
   } finally {
     if (t.kind === 'sftp') {
@@ -120,6 +124,8 @@ export const walName = (timeline: number, lsn: string): string => {
   return [timeline, hi, lo >>> 24].map((n) => n.toString(16).toUpperCase().padStart(8, '0')).join('');
 };
 
+export const hasBase = async (): Promise<boolean> => (await readdir(dirs.base).catch(() => [] as string[])).some((n) => /^\d{4}-/.test(n));
+
 /** Full physical copy of the database; the archived journal then replays any later minute on top of it. */
 export function baseBackup(): Promise<Row> {
   return exclusive(() => record(null, 'full', async () => {
@@ -162,7 +168,13 @@ async function push(t: Target, row: Row): Promise<void> {
   await hardlinkTree(dirs.wal, join(dirs.stage, 'wal'));
   const newest = bases.sort().at(-1)!;
   const started = new Date();
-  const out = await restic(t, ['backup', '--json', '--quiet', '--host', 'orca-note', '--tag', 'orca-note', dirs.stage, blobs, CONFIG_DIR]);
+  const backup = () => restic(t, ['backup', '--json', '--quiet', '--host', 'orca-note', '--tag', 'orca-note', dirs.stage, blobs, CONFIG_DIR]);
+  const out = await backup().catch(async (err: Error) => {
+    // The NAS was off when it was added. A repository that disappeared later is never silently replaced by an empty one.
+    if (!(err instanceof ResticError) || err.exit !== 10 || row.last_success_at) throw err;
+    await restic(t, ['init'], 120_000);
+    return backup();
+  });
   await rm(dirs.stage, { recursive: true, force: true });
   const summary = out.trim().split('\n').map((l) => JSON.parse(l) as Row).find((l) => l.message_type === 'summary') ?? {};
   await db.run(sql`update backup_targets set connection = 'ok', last_seen_at = now(), last_error = null, alerted_at = null, last_success_at = ${started.toISOString()}, last_full_at = ${newest.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z/, 'T$1:$2:$3.$4Z')} where id = ${t.id}`);
@@ -254,7 +266,7 @@ export async function restoreDatabase(t: Target, snapshot: Snapshot, pgdata: str
   await writeFile(join(pgdata, 'recovery.signal'), '');
   await writeFile(join(work, 'hba.conf'), 'local all all trust\n');
   const settings = ['-c', `restore_command=gzip -dc ${join(work, 'wal')}/%f.gz > %p`];
-  if (until) settings.push('-c', `recovery_target_time=${until}`, '-c', 'recovery_target_action=promote');
+  if (until) settings.push('-c', `recovery_target_time=${until.replace('T', ' ').replace('Z', '+00')}`, '-c', 'recovery_target_action=promote');
   return { ...(await startPostgres(pgdata, work, settings)), base };
 }
 

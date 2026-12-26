@@ -319,3 +319,24 @@ it('trvalé mazání uvolní soubor z disku až po lhůtě', async () => {
   await ctx.m.worker.cleanBlobs();
   expect(existsSync(blobPath(f.sha256))).toBe(false);
 });
+
+it('aktualizaci spustí jen správce a jen na ohlášenou verzi', async () => {
+  const { writeFile, readFile } = await import('node:fs/promises');
+  const step = await ctx.admin.call('GET', '/admin/update');
+  expect(step.body).toMatchObject({ updater_ready: false, status: 'idle' });
+  await writeFile(`${ctx.dir}/control/out/latest.json`, JSON.stringify({ version: '9.0.0', notes: 'Novinky', checked_at: new Date().toISOString() }));
+  expect((await jana.call('POST', '/admin/update')).status).toBe(403);
+  expect((await ctx.admin.call('POST', '/admin/update')).body).toMatchObject({ status: 'requested', available_version: '9.0.0' });
+  expect(JSON.parse(await readFile(`${ctx.dir}/control/in/request.json`, 'utf8')).version).toBe('9.0.0');
+  expect((await ctx.admin.call('POST', '/admin/update')).status).toBe(422);
+});
+
+it('webová aplikace se otevře na každé adrese, API ne', async () => {
+  const get = (url: string) => ctx.app.inject({ url });
+  for (const url of ['/', '/poznamky/123', '/s/abc']) {
+    const r = await get(url);
+    expect([r.statusCode, r.headers['content-type']], url).toEqual([200, 'text/html; charset=utf-8']);
+    expect(r.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+  }
+  for (const url of ['/api/nic', '/chybi.js', '/../package.json', '/%2e%2e/package.json']) expect((await get(url)).statusCode, url).toBe(404);
+});
