@@ -3,7 +3,7 @@ import type { App } from '../app.ts';
 import { db, empty, join, raw, sql, type Sql } from '../db.ts';
 import { invalid, notFound } from '../errors.ts';
 import { normalize, snippet, stem, termQuery, words } from '../lib/text.ts';
-import { loadObjects, OBJECT_TYPES } from '../objects.ts';
+import { canRead, loadObjects, OBJECT_TYPES } from '../objects.ts';
 import * as S from '../schemas.ts';
 
 export interface ParsedQuery { where: Sql[]; terms: string[] }
@@ -104,12 +104,13 @@ export function searchRoutes(app: App): void {
     if (q.has_files !== undefined) f.push(sql`exists (select 1 from objects x where x.parent_id = o.id and x.object_type = 'file' and x.state = 'active') = ${q.has_files}`);
     if (q.has_tasks !== undefined) f.push(sql`(coalesce((o.data->>'todo_count')::int, 0) > 0 or exists (select 1 from objects x where x.parent_id = o.id and x.object_type = 'task' and x.state = 'active')) = ${q.has_tasks}`);
     const rank = parsed.terms.length ? sql`ts_rank(s.tsv, ${parsed.terms.map((t) => termQuery(t)).join(' | ')}::tsquery, 1)` : sql`0::real`;
-    const hits = await db.query(sql`select o.id, ${rank} as score, p.id as note_id, p.title as note_title, coalesce(c.plaintext, fl.text, '') as body
-      from objects o join search_index s on s.object_id = o.id
-      left join contents c on c.object_id = o.id left join files fl on fl.object_id = o.id and fl.current
-      left join objects p on p.id = o.parent_id and p.object_type = 'note'
-      where access_level(o, ${req.actor.userId}) >= 1 and ${join(f, ' and ')}
-      order by score desc, o.updated_at desc, o.id limit ${q.limit + 1} offset ${q.offset}`);
+    const hits = await db.query(sql`select h.id, h.score, p.id as note_id, p.title as note_title, coalesce(c.plaintext, fl.text, '') as body
+      from (select o.id, o.parent_id, o.updated_at, ${rank} as score from objects o join search_index s on s.object_id = o.id
+        where ${canRead(req.actor)} and ${join(f, ' and ')}
+        order by score desc, o.updated_at desc, o.id limit ${q.limit + 1} offset ${q.offset}) h
+      left join contents c on c.object_id = h.id left join files fl on fl.object_id = h.id and fl.current
+      left join objects p on p.id = h.parent_id and p.object_type = 'note'
+      order by h.score desc, h.updated_at desc, h.id`);
     const more = hits.length > q.limit;
     if (more) hits.pop();
     const objects = new Map((hits.length ? await loadObjects(db, req.actor, { where: sql`o.id = any (${hits.map((h) => h.id)})` }) : []).map((o) => [o.id, o]));
@@ -124,7 +125,7 @@ export function searchRoutes(app: App): void {
     const types = req.query.types?.split(',') ?? ['note', 'notebook', 'tag', 'file', 'project'];
     const match = list.length ? join(list.map((w) => sql`s.tsv @@ ${`st0${stem(w)}:A | ${w}:*A`}::tsquery`), ' and ') : empty;
     return { items: (await db.query(sql`select o.id, o.object_type, o.title from objects o join search_index s on s.object_id = o.id
-      where access_level(o, ${req.actor.userId}) >= 1 and o.state = 'active' and o.object_type = any (${types}) ${list.length ? sql`and ${match}` : empty} order by o.updated_at desc limit 15`)) as { id: string; object_type: string; title: string }[] };
+      where ${canRead(req.actor)} and o.state = 'active' and o.object_type = any (${types}) ${list.length ? sql`and ${match}` : empty} order by o.updated_at desc limit 15`)) as { id: string; object_type: string; title: string }[] };
   });
 
   const Saved = z.object({ id: S.Id, name: z.string(), query: z.string(), created_at: z.string() });

@@ -340,3 +340,17 @@ it('webová aplikace se otevře na každé adrese, API ne', async () => {
   }
   for (const url of ['/api/nic', '/chybi.js', '/../package.json', '/%2e%2e/package.json']) expect((await get(url)).statusCode, url).toBe(404);
 });
+
+it('rychlá podmínka viditelnosti dává stejný výsledek jako úplný výpočet práv', async () => {
+  const { visible } = await import('../src/objects.ts');
+  const { db, sql } = ctx.m.db;
+  const n = await note(jana, 'Vypršelé sdílení');
+  const s = (await jana.call('POST', `/objects/${n.id}/shares`, { kind: 'user', user_id: host.id })).body;
+  await db.run(sql`update shares set expires_at = now() - interval '1 day' where id = ${s.id}`);
+  await jana.call('POST', `/objects/${(await note(jana, 'Platné sdílení')).id}/shares`, { kind: 'user', user_id: host.id });
+  for (const u of [ctx.admin, jana, host]) {
+    const r = (await db.one(sql`select count(*) filter (where coalesce(${visible(u.id)}, false) <> (access_level(o, ${u.id}) >= 1)) as bad, count(*) filter (where ${visible(u.id)}) as seen from objects o`))!;
+    expect(r.bad).toBe(0);
+    expect(r.seen).toBeGreaterThan(0);
+  }
+});

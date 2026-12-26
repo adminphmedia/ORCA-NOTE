@@ -88,7 +88,14 @@ const accessName = (level: number) => (level >= MANAGE ? 'manage' : level === ED
 
 /** Objects the user may read. `o` must be the alias of `objects`. */
 export const canRead = (actor: Actor, min = READ): Sql =>
-  actor.role === 'guest' && min > READ ? sql`false` : sql`access_level(o, ${actor.userId}) >= ${min}`;
+  actor.role === 'guest' && min > READ ? sql`false` : min > READ ? sql`(${visible(actor.userId)} and access_level(o, ${actor.userId}) >= ${min})` : visible(actor.userId);
+
+/**
+ * The same as `access_level(o, user) >= 1`, but the user's workspaces and shares are looked up once
+ * per query instead of once per row, so lists stay fast with tens of thousands of notes.
+ */
+export const visible = (userId: string): Sql => sql`(o.workspace_id = any (array(select workspace_id from workspace_members where user_id = ${userId}))
+  or array[o.id, o.notebook_id] || o.ancestor_ids && array(select object_id from shares where user_id = ${userId} and (expires_at is null or expires_at > now())))`;
 
 const memoryState = sql`case
   when not coalesce((select (settings->>'integrations_enabled')::boolean from instance), false)
@@ -121,16 +128,18 @@ export async function loadObjects(db: Db, actor: Actor, opts: LoadOptions): Prom
         (select jsonb_agg(jsonb_build_object('id', x.id, 'mime_type', xf.mime_type) order by x.created_at) from objects x join files xf on xf.object_id = x.id and xf.current
          where x.parent_id = o.id and x.object_type = 'file' and x.state in ('active','archived') ) end as attachments,
       case when o.object_type in ('note','file') then ${memoryState} end as memory_state
-    from objects o
+    from (select o.id from objects o
+      where ${canRead(actor, opts.min)} and o.state <> 'deleted' ${opts.where ? sql`and ${opts.where}` : empty}
+      ${opts.order ? sql`order by ${opts.order}` : empty}
+      ${opts.limit ? sql`limit ${opts.limit}` : empty}) hit
+    join objects o on o.id = hit.id
     left join contents c on c.object_id = o.id
     left join files f on f.object_id = o.id and f.current
     cross join lateral effective_policy(o) p
     left join lateral (select max(revision) as revision, bool_or(revoked_at is not null) as revoked from integration_deliveries where object_id = o.id) d on o.object_type in ('note','file')
     left join lateral (select bool_or(integration_level(o, k.id) > 0) as visible from integration_clients k where k.enabled and k.revoked_at is null) v on o.object_type in ('note','file')
     left join lateral (select true as decided from integration_approvals a where a.object_id = o.id and a.content_revision = o.content_revision limit 1) ap on true
-    where ${canRead(actor, opts.min)} and o.state <> 'deleted' ${opts.where ? sql`and ${opts.where}` : empty}
-    ${opts.order ? sql`order by ${opts.order}` : empty}
-    ${opts.limit ? sql`limit ${opts.limit}` : empty}`);
+    ${opts.order ? sql`order by ${opts.order}` : empty}`);
   return rows.map((r) => serialize(r, actor, !!opts.content));
 }
 

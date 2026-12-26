@@ -69,7 +69,7 @@ export async function dispatchWebhooks(): Promise<void> {
 
 export async function deliverWebhooks(): Promise<void> {
   const due = await db.query(sql`select d.*, w.url, w.secret_enc from webhook_deliveries d join webhooks w on w.id = d.webhook_id
-    where d.status = 'pending' and d.next_attempt_at <= now() and w.status = 'active' order by d.sequence limit 50`);
+    where d.status = 'pending' and d.next_attempt_at <= now() + interval '1 ms' and w.status = 'active' order by d.sequence limit 50`);
   for (const d of due) {
     const body = JSON.stringify({ delivery_id: d.id, ...d.payload });
     const timestamp = Math.floor(Date.now() / 1000);

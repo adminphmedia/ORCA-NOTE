@@ -20,7 +20,7 @@ it.skipIf(!hasTools)('ze skenu přečte český text a označí ho jako strojov�
   const png = (await uploadFile(u, 'sken.png', fixture('scan.png'))).body;
   const pdf = (await uploadFile(u, 'sken.pdf', fixture('scan.pdf'))).body;
   const broken = (await uploadFile(u, 'vadný.pdf', '%PDF-1.4 nesmysl')).body;
-  for (let i = 0; i < 3; i++) { await work(); await ctx.m.db.db.run(ctx.m.db.sql`update jobs set run_at = now() where status = 'queued'`); }
+  for (let i = 0; i < 3; i++) { await work(); await ctx.m.db.db.run(ctx.m.db.sql`update jobs set run_at = now() - interval '1 s' where status = 'queued'`); }
   for (const f of [png, pdf]) {
     const r = (await u.call('GET', `/files/${f.id}`)).body;
     expect(r.text, f.filename).toMatch(/kontrola kotle/);

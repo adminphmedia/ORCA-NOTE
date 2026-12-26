@@ -67,7 +67,7 @@ const LANES: Record<string, string[]> = {
 
 export async function runOne(kinds = Object.keys(HANDLERS)): Promise<boolean> {
   const job = await db.one(sql`update jobs set status = 'running', locked_at = now(), attempts = attempts + 1 where id = (
-    select id from jobs where status = 'queued' and run_at <= now() and kind = any (${kinds}) order by run_at, id for update skip locked limit 1) returning *`);
+    select id from jobs where status = 'queued' and run_at <= now() + interval '1 ms' and kind = any (${kinds}) order by run_at, id for update skip locked limit 1) returning *`);
   if (!job) return false;
   try {
     await HANDLERS[job.kind]!(job.payload);

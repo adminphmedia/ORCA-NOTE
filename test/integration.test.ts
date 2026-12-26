@@ -174,7 +174,7 @@ it('10, 13, 15 webhook je podepsaný, výpadek nic nezdrží a změna zůstane v
   expect(seen.length).toBe(1);
   expect((await changes(cursor)).changes[0].object_id).toBe(n.id);
   status = 204;
-  await ctx.m.db.db.run(ctx.m.db.sql`update webhook_deliveries set next_attempt_at = now()`);
+  await ctx.m.db.db.run(ctx.m.db.sql`update webhook_deliveries set next_attempt_at = now() - interval '1 s'`);
   await deliverWebhooks();
   const { headers, body } = seen[1]!;
   const [, t, v1] = /^t=(\d+),v1=([0-9a-f]+)$/.exec(headers['x-orca-signature'])!;
