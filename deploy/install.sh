@@ -29,7 +29,9 @@ main() {
   docker compose version >/dev/null 2>&1 || die "Docker Compose se nepodařilo nainstalovat"
 
   say "Stahuji server…"
-  if ! docker pull -q "$IMAGE_REPO:$CHANNEL"; then
+  local reason
+  if ! reason=$(docker pull -q "$IMAGE_REPO:$CHANNEL" 2>&1); then
+    grep -qiE 'unauthorized|denied' <<< "$reason" || die "stažení se nepovedlo: $reason"
     say "Balíček na GitHubu je soukromý. Vytvoř si klíč na https://github.com/settings/tokens (classic, jen oprávnění read:packages)."
     local token; read -rsp "Klíč: " token; echo
     printf '%s' "$token" | docker login "${IMAGE_REPO%%/*}" -u orca-note --password-stdin
