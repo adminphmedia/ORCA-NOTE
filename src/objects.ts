@@ -60,8 +60,9 @@ export function journal(tx: Tx, userId: string | null, ...changes: Change[]): vo
       await tx.run(sql`insert into changes (event_type, object_id, object_type, workspace_id, revision, aspects, user_id, only_user_id, only_client_id)
         select x.event, x."objectId", x."objectType", x."workspaceId", x.revision,
           array(select jsonb_array_elements_text(x.aspects)), ${queue.userId}::uuid, x."onlyUserId", x."onlyClientId"
-        from jsonb_to_recordset(${json(queue.list)}::jsonb) with ordinality as x(event text, "objectId" uuid, "objectType" text, "workspaceId" uuid,
-          revision bigint, aspects jsonb, "onlyUserId" uuid, "onlyClientId" uuid, ord bigint) order by ord`);
+        from rows from (jsonb_to_recordset(${json(queue.list)}::jsonb) as (event text, "objectId" uuid, "objectType" text, "workspaceId" uuid,
+          revision bigint, aspects jsonb, "onlyUserId" uuid, "onlyClientId" uuid)) with ordinality
+          as x(event, "objectId", "objectType", "workspaceId", revision, aspects, "onlyUserId", "onlyClientId", ord) order by x.ord`);
       await tx.run(sql`select pg_notify('orca_changes', '')`);
     });
   }

@@ -109,6 +109,7 @@ create index objects_ws on objects (workspace_id, object_type, state, updated_at
 create index objects_nb on objects (notebook_id, object_type, updated_at desc, id) where notebook_id is not null;
 create index objects_anc on objects using gin (ancestor_ids);
 create index objects_due on objects ((data->>'due_at')) where object_type = 'task' and state = 'active';
+create index objects_import_key on objects (workspace_id, (data->>'import_key')) where data ? 'import_key';
 create unique index objects_tag_name on objects (workspace_id, lower(title)) where object_type = 'tag' and state in ('active','archived');
 create index objects_barcode on objects ((data->>'barcode')) where object_type = 'asset';
 

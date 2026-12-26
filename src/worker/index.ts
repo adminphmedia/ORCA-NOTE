@@ -44,7 +44,7 @@ async function transfer(id: string, fn: () => Promise<{ result: Row; path?: stri
   try {
     const { result, path } = await fn();
     await db.run(sql`update transfers set status = 'done', result = ${json(result)}::jsonb, file_path = ${path ?? null}, finished_at = now() where id = ${id}`);
-    await notify(t.user_id, t.direction, t.direction === 'import' ? 'Import z Evernote je hotový' : 'Export je připravený ke stažení', t.direction === 'import' ? `Převzato ${result.notes} poznámek, nepovedlo se ${result.failed.length}.` : null);
+    await notify(t.user_id, t.direction, t.direction === 'import' ? 'Import z Evernote je hotový' : 'Export je připravený ke stažení', t.direction === 'import' ? `Převzato poznámek: ${result.notes}, už tu byly: ${result.skipped}, nepovedlo se: ${result.failed.length}.` : null);
   } catch (err) {
     await db.run(sql`update transfers set status = 'failed', error = ${(err as Error).message.slice(0, 1000)}, finished_at = now() where id = ${id}`);
     await notify(t.user_id, t.direction, t.direction === 'import' ? 'Import z Evernote selhal' : 'Export selhal', (err as Error).message.slice(0, 500));

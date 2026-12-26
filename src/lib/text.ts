@@ -70,6 +70,7 @@ export function snippet(text: string, terms: string[], width = 200): { text: str
   const start = Math.max(0, first - 60);
   const cut = source.slice(start, start + width);
   const highlights: [number, number][] = [];
+  token.lastIndex = 0;
   for (const m of cut.matchAll(token)) {
     if (matches(normalize(m[0]))) highlights.push([m.index, m.index + m[0].length]);
   }

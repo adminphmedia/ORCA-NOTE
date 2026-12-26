@@ -47,6 +47,7 @@ export async function buildApp(opts: { logger?: boolean } = {}): Promise<App> {
       return reply.code(422).send({ error: { code: 'validation_failed', message: 'Některé údaje nejsou vyplněné správně.', details: { fields: err.validation.map((v) => ({ path: v.instancePath, message: v.message })) } } });
     }
     if (err.code === '40P01' || err.code === '40001') return reply.code(503).header('retry-after', '1').send({ error: { code: 'unavailable', message: 'Server je zaneprázdněný, zkus to znovu.' } });
+    if (err.code === '23505') return reply.code(409).send({ error: { code: 'already_exists', message: 'Taková položka už existuje.' } });
     const status = err.statusCode ?? 500;
     if (status === 429) return reply.code(429).send({ error: { code: 'rate_limited', message: 'Příliš mnoho požadavků. Zkus to za chvíli znovu.' } });
     if (status < 500) return reply.code(status).send({ error: { code: 'bad_request', message: 'Požadavek nejde zpracovat.' } });

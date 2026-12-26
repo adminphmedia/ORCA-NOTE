@@ -335,7 +335,7 @@ export function fromHtml(html: string, opts: FromHtmlOptions = {}): Node {
       case 'en-media': {
         const f = opts.media?.((attr(n, 'hash') ?? '').toLowerCase());
         if (f) b.block(f.mime_type.startsWith('image/')
-          ? { type: 'image', attrs: { file_id: f.file_id, alt: attr(n, 'alt') ?? '' } }
+          ? { type: 'image', attrs: { file_id: f.file_id, alt: attr(n, 'alt') || f.filename } }
           : { type: 'fileAttachment', attrs: { file_id: f.file_id, filename: f.filename, mime_type: f.mime_type } });
         return;
       }

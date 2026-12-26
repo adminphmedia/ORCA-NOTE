@@ -72,10 +72,15 @@ export async function* readEnex(path: string): AsyncGenerator<EnexNote> {
   while (ready.length) yield ready.shift()!;
 }
 
-async function importNote(actor: Actor, notebookId: string, n: EnexNote): Promise<{ id: string; files: number; tasks: number; links: boolean }> {
+async function importNote(actor: Actor, notebookId: string, n: EnexNote): Promise<{ id: string; files: number; tasks: number; links: boolean } | null> {
   const temps: string[] = [];
+  const h = createHash('sha256').update(JSON.stringify([n.title, n.created, n.content, n.tags]));
+  for (const r of n.resources) h.update(createHash('sha256').update(r.data).digest());
+  const importKey = h.digest('hex');
   try {
     return await transaction(async (tx) => {
+      // Running an interrupted or repeated import again only adds what is missing.
+      if (await tx.one(sql`select 1 from objects where workspace_id = (select workspace_id from objects where id = ${notebookId}) and data ? 'import_key' and data->>'import_key' = ${importKey} and state in ('active','archived') limit 1`)) return null;
       const id = randomUUID();
       const note = await createObject(tx, actor, { id, object_type: 'note', notebook_id: notebookId, title: n.title || 'Bez názvu', content_json: emptyDoc(), created_at: n.created, updated_at: n.updated ?? n.created });
       const media = new Map<string, { file_id: string; filename: string; mime_type: string }>();
@@ -105,6 +110,7 @@ async function importNote(actor: Actor, notebookId: string, n: EnexNote): Promis
         const o = await createObject(tx, actor, { object_type: 'task', parent_id: id, title: t.title, data: { done: t.done, priority: 'normal', due_at: t.due } });
         if (t.remind && !t.done && t.remind > new Date().toISOString()) await tx.run(sql`insert into reminders (user_id, object_id, remind_at) values (${actor.userId}, ${o.id}, ${t.remind})`);
       }
+      await tx.run(sql`update objects set data = data || jsonb_build_object('import_key', ${importKey}::text) where id = ${id}`);
       const remind = enexDate(n.attrs['reminder-time']);
       if (remind && !n.attrs['reminder-done-time']) await tx.run(sql`insert into reminders (user_id, object_id, remind_at, notified_at) values (${actor.userId}, ${id}, ${remind}, case when ${remind}::timestamptz < now() then now() end)`);
       return { id, files: n.resources.length, tasks: n.tasks.length, links };
@@ -140,12 +146,13 @@ export async function importEnex(transferId: string): Promise<Row> {
   const actor: Actor = { userId: t.user_id, role: t.role };
   const file = await db.one(sql`select f.sha256 from files f join objects o on o.id = f.object_id where o.id = ${t.params.file_id} and f.current and access_level(o, ${t.user_id}) >= 1`);
   if (!file) throw new Error('Nahraný soubor už neexistuje.');
-  const result = { notes: 0, files: 0, tasks: 0, links: 0, unresolved_links: 0, notebook_id: t.params.notebook_id, failed: [] as { title: string; error: string }[] };
+  const result = { notes: 0, skipped: 0, files: 0, tasks: 0, links: 0, unresolved_links: 0, notebook_id: t.params.notebook_id, failed: [] as { title: string; error: string }[] };
   const withLinks: string[] = [];
   const save = () => db.run(sql`update transfers set result = ${JSON.stringify(result)}::jsonb where id = ${transferId}`);
   for await (const n of readEnex(blobPath(file.sha256))) {
     try {
       const r = await importNote(actor, t.params.notebook_id, n);
+      if (!r) { result.skipped++; continue; }
       result.notes++;
       result.files += r.files;
       result.tasks += r.tasks;
