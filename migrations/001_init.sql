@@ -198,6 +198,7 @@ create table shares (
   user_id uuid references users on delete cascade,
   role text not null default 'viewer' check (role in ('viewer','editor')),
   token_hash text unique,
+  token_enc text,
   password_hash text,
   expires_at timestamptz(3),
   created_by uuid not null references users on delete cascade,
@@ -411,6 +412,7 @@ create table backup_targets (
   name text not null,
   location text not null default '',
   repository text not null,
+  kind text not null check (kind in ('rest','sftp','folder')),
   secrets_enc text not null,
   enabled boolean not null default true,
   connection text not null default 'unknown' check (connection in ('ok','unreachable','auth_failed','unknown')),
@@ -463,11 +465,11 @@ language sql stable as $$
 $$;
 
 -- 0 = invisible, 1 = metadata, 2 = full. The single place that decides what an integration client may see.
-create function integration_level(o objects, c uuid) returns int language sql stable as $$
+create function integration_level(o objects, c uuid, ignore_approval boolean default false) returns int language sql stable as $$
   select coalesce((
     select case
       when not p.parents_active or p.content_level = 0 then 0
-      when p.needs_approval and not exists (select 1 from integration_approvals a
+      when p.needs_approval and not ignore_approval and not exists (select 1 from integration_approvals a
         where a.client_id = c and a.object_id = o.id and a.status = 'approved' and a.content_revision = o.content_revision) then 0
       else p.content_level end
     from integration_clients k

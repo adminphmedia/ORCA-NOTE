@@ -42,6 +42,8 @@ export async function adopt(db: Db, path: string, known?: Stored): Promise<Store
     }
     stored = { sha256: hash.digest('hex'), size };
   }
+  // The row lock comes first: the cleaner removes a file while holding the same row.
+  await db.run(sql`insert into blobs (sha256, size) values (${stored.sha256}, ${stored.size}) on conflict (sha256) do update set unreferenced_since = null`);
   const target = blobPath(stored.sha256);
   if (await stat(target).then((s) => s.size === stored.size, () => false)) await rm(path, { force: true });
   else {
@@ -50,7 +52,6 @@ export async function adopt(db: Db, path: string, known?: Stored): Promise<Store
     await rename(path, target);
     await sync(join(target, '..'));
   }
-  await db.run(sql`insert into blobs (sha256, size) values (${stored.sha256}, ${stored.size}) on conflict (sha256) do update set unreferenced_since = null`);
   return stored;
 }
 

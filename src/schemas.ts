@@ -123,3 +123,6 @@ export const User = z.object({
   note_count: z.number().int(), file_count: z.number().int(),
 });
 export const PublicUser = z.object({ id: Id, email: z.string(), display_name: z.string() });
+
+// Named components keep the OpenAPI file readable and give generated clients proper type names.
+for (const [id, schema] of Object.entries({ ErrorBody, NoteItem, Note, TemplateItem, Template, FileItem, FileDetail, Workspace, Notebook, AnyObject, User, PublicUser })) z.globalRegistry.add(schema, { id });
