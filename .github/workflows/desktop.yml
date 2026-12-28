@@ -1,0 +1,109 @@
+name: Aplikace pro počítač
+
+# Instalátory pro Mac a Windows. Po změně v main vznikne vydání desktop-v…, aplikace na něj sama upozorní.
+on:
+  push:
+    branches: [main]
+    paths: &zdroje ["desktop/**", "src/lib/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: *zdroje
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8"
+        ports: ["55432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: "**/package-lock.json" }
+      - run: npm ci && npm ci --prefix desktop
+      - run: npm run --prefix desktop typecheck
+      - name: Synchronizace proti skutečnému serveru
+        run: npm test --prefix desktop
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm, cache-dependency-path: "**/package-lock.json" }
+      - run: npm ci && npm ci --prefix desktop
+      - name: Instalátor
+        working-directory: desktop
+        # Bez toho by se aplikace pro Mac ve zkoušce pull requestu vůbec nepodepsala.
+        env: { CSC_FOR_PULL_REQUEST: "true" }
+        run: npm run build && npx electron-builder --publish never -c.extraMetadata.version=0.1.${{ github.run_number }}
+      - name: Instalace a spuštění (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach desktop/release/*.dmg -mountpoint /tmp/dmg -nobrowse -quiet
+          cp -R "/tmp/dmg/ORCA NOTE.app" /Applications/
+          hdiutil detach /tmp/dmg -quiet
+          codesign --verify --deep --strict "/Applications/ORCA NOTE.app"
+          lipo -archs "/Applications/ORCA NOTE.app/Contents/MacOS/ORCA NOTE"
+          mkdir -p "$RUNNER_TEMP/zkouska"
+          "/Applications/ORCA NOTE.app/Contents/MacOS/ORCA NOTE" "--zkouska=$RUNNER_TEMP/zkouska" || true
+          cat "$RUNNER_TEMP/zkouska/vysledek.json"
+          grep -q '"ok": true' "$RUNNER_TEMP/zkouska/vysledek.json"
+      - name: Instalace a spuštění (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -Wait (Get-Item desktop/release/*.exe).FullName -ArgumentList '/S'
+          $app = "$env:LOCALAPPDATA/Programs/orca-note-desktop/ORCA NOTE.exe"
+          if (-not (Test-Path $app)) { Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Depth 1 | Out-String; exit 1 }
+          $out = "$env:RUNNER_TEMP/zkouska"; mkdir $out | Out-Null
+          Start-Process -Wait $app -ArgumentList "--zkouska=$out"
+          Get-Content "$out/vysledek.json"
+          if (-not (Select-String -Quiet '"ok": true' "$out/vysledek.json")) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instalator-${{ runner.os }}
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.exe
+            ${{ runner.temp }}/zkouska/okno.png
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: soubory, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: desktop-v0.1.${{ github.run_number }}
+        run: |
+          find soubory -name '*.dmg' -o -name '*.exe' | xargs -d '\n' gh release create "$TAG" --target "$GITHUB_SHA" \
+            --title "ORCA NOTE pro počítač 0.1.${{ github.run_number }}" --notes-file desktop/NOVINKY.md

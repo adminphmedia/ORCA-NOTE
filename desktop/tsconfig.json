@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "rootDir": "..", "lib": ["es2024", "dom", "dom.iterable", "esnext.array"], "module": "esnext", "moduleResolution": "bundler", "rewriteRelativeImportExtensions": false },
+  "include": ["src", "test"]
+}

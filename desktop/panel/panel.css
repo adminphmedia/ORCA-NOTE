@@ -1,0 +1,32 @@
+:root { color-scheme: light dark; --bg: oklch(1 0 0); --fg: oklch(0.215 0.051 262.8); --muted: oklch(0.491 0.035 264.2); --soft: oklch(0.977 0.011 189.8); --line: oklch(0.84 0.018 248); --primary: oklch(0.514 0.088 183.9); --on: oklch(1 0 0); --bad: oklch(0.557 0.209 27.5); }
+@media (prefers-color-scheme: dark) { :root { --bg: oklch(0.2 0.03 262); --fg: oklch(0.96 0.01 250); --muted: oklch(0.75 0.03 255); --soft: oklch(0.27 0.035 255); --line: oklch(0.42 0.03 258); --primary: oklch(0.74 0.12 184); --on: oklch(0.2 0.03 262); --bad: oklch(0.74 0.16 25); } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+h1 { font-size: 24px; line-height: 1.2; margin: 12px 0; }
+h2 { font-size: 16px; margin: 0 0 6px; }
+.stred { min-height: 100vh; display: grid; place-items: center; padding: 32px 20px; }
+.karta { width: 100%; max-width: 420px; }
+.napoveda { color: var(--muted); margin: 0 0 14px; }
+.oznameni { background: var(--soft); border-radius: 12px; padding: 10px 14px; }
+.chyba { color: var(--bad); font-weight: 600; margin: 4px 0 12px; }
+label { display: block; font-weight: 600; margin-bottom: 12px; }
+input, select { display: block; width: 100%; margin-top: 4px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: inherit; font: inherit; font-weight: 400; }
+button { padding: 9px 18px; border: 0; border-radius: 12px; background: var(--primary); color: var(--on); font: inherit; font-weight: 700; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.vedlejsi { background: var(--soft); color: inherit; }
+button.nebezpecne { background: var(--bad); color: var(--on); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+#pruh { position: fixed; inset: auto 0 0; height: 34px; display: flex; align-items: center; gap: 12px; padding: 0 14px; font-size: 13px; background: var(--soft); border-top: 1px solid var(--line); }
+#pruh span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pruh button { padding: 2px 10px; border-radius: 8px; font-size: 12px; white-space: nowrap; }
+#pruh[data-tone=chyba] span { color: var(--bad); font-weight: 600; }
+#nastaveni { padding: 20px 28px 32px; }
+#nastaveni section { border-top: 1px solid var(--line); padding: 18px 0; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0 0 18px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+#problemy ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+#problemy li { background: var(--soft); border-radius: 12px; padding: 12px 14px; }
+#problemy li p { margin: 2px 0 10px; color: var(--bad); }
+#problemy li button { font-size: 13px; padding: 5px 12px; margin: 0 6px 4px 0; }
