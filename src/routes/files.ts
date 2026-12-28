@@ -49,11 +49,13 @@ export function fileRoutes(app: App): void {
   }, async (req) => {
     const q = req.query;
     const filters = listFilters('file', q);
-    if (q.mime) filters.push(sql`starts_with(f.mime_type, ${q.mime})`);
-    if (q.min_size) filters.push(sql`f.size >= ${q.min_size}`);
+    // page() selects ids from objects alone, so file columns need a subquery.
+    const file = (condition: ReturnType<typeof sql>) => filters.push(sql`exists (select 1 from files f where f.object_id = o.id and f.current and ${condition})`);
+    if (q.mime) file(sql`starts_with(f.mime_type, ${q.mime})`);
+    if (q.min_size) file(sql`f.size >= ${q.min_size}`);
     if (q.owner_id) filters.push(sql`o.owner_id = ${q.owner_id}`);
     if (q.unattached !== undefined) filters.push(sql`(o.parent_id is null) = ${q.unattached}`);
-    if (q.processing) filters.push(sql`f.text_status = ${q.processing === 'queued' ? 'pending' : q.processing}`);
+    if (q.processing) file(sql`f.text_status = ${q.processing === 'queued' ? 'pending' : q.processing}`);
     return (await page(db, req.actor, { filters, sort: q.sort, direction: q.direction, cursor: q.cursor, limit: q.limit })) as never;
   });
 

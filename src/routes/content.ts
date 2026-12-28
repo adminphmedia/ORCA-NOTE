@@ -78,9 +78,18 @@ export function contentRoutes(app: App): void {
       ...(type === 'asset' ? { barcode: z.string().max(500).optional() } : {}),
       ...(type === 'meeting' ? { starts_after: S.IsoDate.optional(), starts_before: S.IsoDate.optional() } : {}),
     });
-    const show = async (row: Row) => {
+    const countNotes = async (notebooks: Row[]) => {
+      if (!notebooks.length) return;
+      const counts = new Map((await db.query(sql`select notebook_id, count(*) as n from objects where notebook_id = any (${notebooks.map((i) => i.id)}) and object_type = 'note' and state = 'active' group by 1`)).map((r) => [r.notebook_id, r.n]));
+      for (const i of notebooks) i.note_count = counts.get(i.id) ?? 0;
+    };
+    const show = (row: Row) => {
       if (type === 'task') row.note_id = row.parent_id;
       return row as never;
+    };
+    const showOne = async (row: Row) => {
+      if (type === 'notebook') await countNotes([row]);
+      return show(row);
     };
 
     app.get(path, { schema: { tags, querystring: query, response: { 200: S.pageOf(item) } } }, async (req) => {
@@ -96,11 +105,8 @@ export function contentRoutes(app: App): void {
       if (q.starts_after) filters.push(sql`(o.data->>'starts_at')::timestamptz >= ${q.starts_after}::timestamptz`);
       if (q.barcode) filters.push(sql`o.data->>'barcode' = ${q.barcode}`);
       const result = await page(db, req.actor, { filters, sort: q.sort, direction: q.direction, cursor: q.cursor, limit: q.limit });
-      if (type === 'notebook' && result.items.length) {
-        const counts = new Map((await db.query(sql`select notebook_id, count(*) as n from objects where notebook_id = any (${result.items.map((i) => i.id)}) and object_type = 'note' and state = 'active' group by 1`)).map((r) => [r.notebook_id, r.n]));
-        for (const i of result.items) i.note_count = counts.get(i.id) ?? 0;
-      }
-      return { ...result, items: await Promise.all(result.items.map(show)) } as never;
+      if (type === 'notebook') await countNotes(result.items);
+      return { ...result, items: result.items.map(show) } as never;
     });
 
     app.post(path, { schema: { tags, body: create, response: { 201: full } } }, async (req, reply) => {
@@ -111,10 +117,10 @@ export function contentRoutes(app: App): void {
         return o.id;
       });
       reply.code(201);
-      return show(await getObject(db, req.actor, id));
+      return showOne(await getObject(db, req.actor, id));
     });
 
-    app.get(`${path}/:id`, { schema: { tags, params: S.IdParam, response: { 200: full } } }, async (req) => show(await getObject(db, req.actor, (req.params as Row).id, type)));
+    app.get(`${path}/:id`, { schema: { tags, params: S.IdParam, response: { 200: full } } }, async (req) => showOne(await getObject(db, req.actor, (req.params as Row).id, type)));
 
     app.patch(`${path}/:id`, {
       schema: { tags, params: S.IdParam, body: patch, description: type === 'note' ? 'Změna obsahu musí poslat `base_revision`. Při střetu vrací 409 `revision_conflict`.' : undefined, response: { 200: full } },
@@ -126,7 +132,7 @@ export function contentRoutes(app: App): void {
         if (type === 'task' && input.data) await completeTask(tx, id, input);
         await updateObject(tx, req.actor, id, input, type);
       });
-      return show(await getObject(db, req.actor, id));
+      return showOne(await getObject(db, req.actor, id));
     });
 
     app.delete(`${path}/:id`, {

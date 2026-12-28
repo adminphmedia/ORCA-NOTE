@@ -16,4 +16,4 @@ Poznámky s verzemi, zápisníky, stohy, vnořené štítky, šablony, úkoly s 
 
 ## Co zatím neumí
 
-Společné psaní do jedné poznámky ve stejnou chvíli, přepis zvuku, funkce AI, ukládání poznámek e-mailem, načítání cizích kalendářů a přihlášení bez hesla (passkeys). Webové obrazovky a mobilní aplikace vznikají zvlášť.
+Společné psaní do jedné poznámky ve stejnou chvíli, přepis zvuku, funkce AI, ukládání poznámek e-mailem, načítání cizích kalendářů a přihlášení bez hesla (passkeys). Aplikace pro telefon a počítač zatím nejsou, web funguje i v telefonu.

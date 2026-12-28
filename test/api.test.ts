@@ -88,6 +88,7 @@ describe('poznámky', () => {
   });
   it('koš smaže i přílohy a obnoví jen to, co smazal', async () => {
     const nb = (await jana.call('POST', '/notebooks', { title: 'Dočasný' })).body;
+    expect((await jana.call('GET', `/notebooks/${nb.id}`)).body.note_count).toBe(0);
     const a = await note(jana, 'A', 'a', { notebook_id: nb.id });
     const b = await note(jana, 'B', 'b', { notebook_id: nb.id });
     const f = (await uploadFile(jana, 'p.txt', 'text přílohy', `?parent_id=${a.id}`)).body;
@@ -183,6 +184,19 @@ describe('úkoly a připomínky', () => {
 });
 
 describe('soubory', () => {
+  it('filtruje podle typu, velikosti i stavu zpracování', async () => {
+    const up = await uploadFile(jana, 'filtr.txt', 'filtrovaný text');
+    const has = async (query: string) => {
+      const list = await jana.call('GET', `/files?${query}`);
+      expect(list.status).toBe(200);
+      return list.body.items.some((x: { id: string }) => x.id === up.body.id);
+    };
+    expect(await has('mime=text/')).toBe(true);
+    expect(await has('mime=image/')).toBe(false);
+    expect(await has('min_size=5&unattached=true')).toBe(true);
+    expect(await has('min_size=100000')).toBe(false);
+    expect(await has('processing=failed')).toBe(false);
+  });
   it('uloží, stáhne, nahradí a nikdy nespustí HTML', async () => {
     const up = await uploadFile(jana, 'stránka.html', '<script>alert(1)</script>');
     expect(up.status).toBe(201);
