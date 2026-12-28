@@ -54,6 +54,8 @@ jobs:
       - run: npm ci && npm ci --prefix desktop
       - name: Instalátor
         working-directory: desktop
+        # Bez toho by se aplikace pro Mac ve zkoušce pull requestu vůbec nepodepsala.
+        env: { CSC_FOR_PULL_REQUEST: "true" }
         run: npm run build && npx electron-builder --publish never -c.extraMetadata.version=0.1.${{ github.run_number }}
       - name: Instalace a spuštění (Mac)
         if: runner.os == 'macOS'
@@ -72,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           Start-Process -Wait (Get-Item desktop/release/*.exe).FullName -ArgumentList '/S'
-          $app = "$env:LOCALAPPDATA/Programs/ORCA NOTE/ORCA NOTE.exe"
+          $app = "$env:LOCALAPPDATA/Programs/orca-note-desktop/ORCA NOTE.exe"
           if (-not (Test-Path $app)) { Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Depth 1 | Out-String; exit 1 }
           $out = "$env:RUNNER_TEMP/zkouska"; mkdir $out | Out-Null
           Start-Process -Wait $app -ArgumentList "--zkouska=$out"
