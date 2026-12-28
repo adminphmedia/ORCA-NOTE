@@ -4,7 +4,9 @@ name: Kontrola a vydání
 on:
   push:
     branches: [main]
+    paths-ignore: &aplikace ["desktop/**", ".github/workflows/desktop.yml", "docs/aplikace-pro-pocitac.md"]
   pull_request:
+    paths-ignore: *aplikace
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,91 @@
+{
+  "name": "orca-note-desktop",
+  "productName": "ORCA NOTE",
+  "version": "0.1.0",
+  "description": "ORCA NOTE pro počítač",
+  "author": "ORCA NOTE",
+  "homepage": "https://github.com/adminphmedia/ORCA-NOTE",
+  "private": true,
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "../node_modules/.bin/tsc -p .",
+    "test": "../node_modules/.bin/vitest run --config vitest.config.ts",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --publish never"
+  },
+  "build": {
+    "appId": "cz.orcanote.desktop",
+    "productName": "ORCA NOTE",
+    "artifactName": "ORCA-NOTE-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist",
+      "panel",
+      "package.json",
+      "!node_modules"
+    ],
+    "electronLanguages": [
+      "cs",
+      "en-US",
+      "en"
+    ],
+    "protocols": [
+      {
+        "name": "ORCA NOTE",
+        "schemes": [
+          "orcanote"
+        ]
+      }
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "darkModeSupport": true
+    },
+    "dmg": {
+      "sign": false
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "language": "1029"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
+  }
+}

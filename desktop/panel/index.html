@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <title>ORCA NOTE</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <main id="sparovani" class="stred" hidden>
+      <div class="karta">
+        <img src="logo.svg" alt="" width="56" height="56" />
+        <h1>Připojit k ORCA NOTE</h1>
+        <p id="oznameni" class="oznameni" role="status" hidden></p>
+        <form id="krok1">
+          <p class="napoveda">Na webu ORCA NOTE otevři <b>Nastavení → Zabezpečení</b> a klikni na <b>Přidat zařízení</b>. Ukáže se kód k opsání, platí 10 minut.</p>
+          <label>Adresa serveru <input name="server" required placeholder="https://poznamky.example.cz" autocomplete="off" spellcheck="false" /></label>
+          <label>Párovací kód <input name="code" required autocomplete="off" spellcheck="false" /></label>
+          <label>E-mail <input name="email" type="email" required autocomplete="off" /></label>
+          <label>Heslo <input name="password" type="password" required autocomplete="off" /></label>
+          <label>Název tohoto počítače <input name="name" required maxlength="100" autocomplete="off" /></label>
+          <p class="chyba" role="alert" hidden></p>
+          <button>Pokračovat</button>
+        </form>
+        <form id="krok2" hidden>
+          <p class="napoveda">Zadej šestimístný kód z ověřovací aplikace, nebo záchranný kód.</p>
+          <label>Kód <input name="kod" required autocomplete="off" inputmode="numeric" /></label>
+          <p class="chyba" role="alert" hidden></p>
+          <button>Připojit počítač</button>
+          <button type="button" id="zpet" class="vedlejsi">Zpět</button>
+        </form>
+      </div>
+    </main>
+    <main id="stahovani" class="stred" hidden>
+      <div class="karta">
+        <img src="logo.svg" alt="" width="56" height="56" />
+        <h1>Připravuji ORCA NOTE</h1>
+        <p class="napoveda" role="status">Stahuji obrazovky ze serveru. Potřebuje to připojení a trvá to chvilku.</p>
+        <button id="obrazovky" class="vedlejsi">Zkusit znovu</button>
+      </div>
+    </main>
+    <footer id="pruh" role="status" hidden><span></span><button hidden></button></footer>
+    <main id="nastaveni" hidden>
+      <h1>ORCA NOTE v tomto počítači</h1>
+      <dl id="ucet"></dl>
+      <section id="problemy" hidden>
+        <h2>Změny, které server nepřijal</h2>
+        <ul></ul>
+      </section>
+      <section>
+        <h2>Soubory pro práci bez internetu</h2>
+        <p class="napoveda">Poznámky, úkoly a ostatní záznamy jsou v počítači vždy celé. U souborů si můžeš vybrat.</p>
+        <label>Stahovat
+          <select id="limit">
+            <option value="0">jen náhledy a soubory, které otevřu v počítači</option>
+            <option value="10485760">soubory do 10 MB</option>
+            <option value="52428800">soubory do 50 MB</option>
+            <option value="524288000">soubory do 500 MB</option>
+            <option value="null">všechny soubory</option>
+          </select>
+        </label>
+        <p id="misto" class="napoveda"></p>
+      </section>
+      <section>
+        <h2>Odpojit počítač</h2>
+        <p class="napoveda">Stažená data se z počítače smažou, na serveru zůstanou.</p>
+        <button id="odpojit" class="nebezpecne">Odpojit a smazat data</button>
+      </section>
+      <p id="verze" class="napoveda"></p>
+    </main>
+    <script src="panel.js"></script>
+  </body>
+</html>
